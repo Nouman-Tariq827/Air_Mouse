@@ -1,0 +1,7 @@
+# Direct runtime dependencies (pinned to the versions verified on 2026-12-10).
+# MediaPipe brings opencv-contrib-python, numpy and a few small helpers; they
+# are pinned here explicitly so the environment is reproducible.
+mediapipe==1.3.0
+opencv-contrib-python==5.1.0.95
+numpy==2.5.5
+pyautogui==0.9.54
