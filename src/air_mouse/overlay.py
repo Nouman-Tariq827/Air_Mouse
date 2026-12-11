@@ -13,6 +13,9 @@ _HUD_COLOR = (255, 255, 255)
 _HUD_BG = (0, 0, 0)
 _ACTIVE_COLOR = (200, 200, 0)
 _PAUSE_COLOR = (0, 0, 255)
+_CLICK_COLOR = (0, 255, 0)
+_PINCH_COLOR = (0, 0, 255)
+_OPEN_COLOR = (0, 255, 255)
 
 
 def draw_landmarks(frame: np.ndarray, landmarks_px: np.ndarray) -> None:
@@ -35,6 +38,18 @@ def draw_fingertip(frame: np.ndarray, landmarks_px: np.ndarray, index: int = lm.
         cv2.circle(frame, center, 3, (0, 255, 255), -1, cv2.LINE_AA)
 
 
+def draw_pinch(frame: np.ndarray, landmarks_px: np.ndarray, pinched: bool) -> None:
+    """Highlight the thumb and index tips plus the gap between them."""
+    height, width = frame.shape[:2]
+    thumb = (int(landmarks_px[lm.THUMB_TIP][0]), int(landmarks_px[lm.THUMB_TIP][1]))
+    index = (int(landmarks_px[lm.INDEX_TIP][0]), int(landmarks_px[lm.INDEX_TIP][1]))
+    color = _PINCH_COLOR if pinched else _OPEN_COLOR
+    for center in (thumb, index):
+        if 0 <= center[0] < width and 0 <= center[1] < height:
+            cv2.circle(frame, center, 9, color, 2, cv2.LINE_AA)
+    cv2.line(frame, thumb, index, color, 2, cv2.LINE_AA)
+
+
 def draw_active_area(frame: np.ndarray, margin: float) -> None:
     """Show the region of the frame that maps onto the whole screen."""
     height, width = frame.shape[:2]
@@ -53,10 +68,14 @@ def draw_hud(
     paused: bool,
     cursor_xy: tuple[int, int] | None = None,
     status: str | None = None,
+    pinched: bool = False,
+    pinch_ratio: float | None = None,
+    clicked: bool = False,
+    clicks_enabled: bool = True,
 ) -> None:
     height = frame.shape[0]
     lines = [
-        "AI Air Mouse - air cursor",
+        "AI Air Mouse - air cursor + click",
         f"FPS: {fps:5.1f}",
         f"Hands: {hands}",
         f"Status: {status or ('PAUSED' if paused else 'ACTIVE')}",
@@ -65,12 +84,21 @@ def draw_hud(
         lines.append(f"Cursor: {cursor_xy[0]}, {cursor_xy[1]}")
     else:
         lines.append("Cursor: --")
+    if pinch_ratio is None:
+        lines.append("Pinch: --")
+    else:
+        pinch_label = "PINCH DETECTED" if pinched else "OPEN"
+        lines.append(f"Pinch: {pinch_label} ({pinch_ratio:.2f})")
+    if clicked:
+        lines.append("Action: LEFT CLICK")
+    else:
+        lines.append(f"Click: {'enabled' if clicks_enabled else 'disabled'}")
     lines.append("Keys: Q/Esc quit  P pause  R reset")
 
     line_height = 24
     box_height = line_height * len(lines) + 10
     overlay = frame.copy()
-    cv2.rectangle(overlay, (8, height - box_height - 8), (360, height - 8), _HUD_BG, -1)
+    cv2.rectangle(overlay, (8, height - box_height - 8), (420, height - 8), _HUD_BG, -1)
     cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
 
     color = _HUD_COLOR
@@ -78,6 +106,8 @@ def draw_hud(
         color = _PAUSE_COLOR
     elif status == "NO HAND":
         color = _PAUSE_COLOR
+    elif clicked:
+        color = _CLICK_COLOR
 
     for index, text in enumerate(lines):
         y = height - box_height + 20 + index * line_height

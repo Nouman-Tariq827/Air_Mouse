@@ -60,6 +60,19 @@ class OneEuroFilter:
         self._dx_filter.reset()
         self._previous = None
 
+    def seed(self, value: float) -> None:
+        """Set an initial value without requiring a dt sample.
+
+        Used when cursor tracking resumes from a known position (e.g. after a
+        pinch lock) so the next measurement is smoothed from that position rather
+        than jumping.
+        """
+        value = float(value)
+        self._x_filter.reset()
+        self._dx_filter.reset()
+        self._x_filter(value, 1.0)
+        self._previous = value
+
     def __call__(self, value: float, dt: float) -> float:
         value = float(value)
         if dt <= 0:

@@ -16,10 +16,17 @@ from . import landmarks as lm
 from .camera import OpenCVCameraSource
 from .config import LOGS_DIR, Settings
 from .cursor import CursorMover
+from .gestures import Gesture, GestureEngine
 from .hand_tracker import HandTracker
 from .logging_setup import configure_logging
 from .mouse_controller import MouseController
-from .overlay import draw_active_area, draw_fingertip, draw_hud, draw_landmarks
+from .overlay import (
+    draw_active_area,
+    draw_fingertip,
+    draw_hud,
+    draw_landmarks,
+    draw_pinch,
+)
 
 logger = logging.getLogger("air_mouse.app")
 
@@ -140,14 +147,21 @@ class AirMouseApp:
                 smoothing_beta=settings.smoothing_beta,
                 smoothing_derivative_cutoff=settings.smoothing_derivative_cutoff,
             )
+            gestures = GestureEngine(
+                mouse,
+                pinch_close_ratio=settings.pinch_close_ratio,
+                pinch_release_ratio=settings.pinch_release_ratio,
+                click_debounce_s=settings.click_debounce_ms / 1000.0,
+                clicks_enabled=settings.clicks_enabled,
+            )
 
             if settings.show_preview:
                 cv2.namedWindow(PREVIEW_WINDOW, cv2.WINDOW_NORMAL)
                 preview_created = True
 
             logger.info(
-                "Running. Controls: point=move cursor, P=pause/resume, R=reset smoothing, Q/Esc=quit. "
-                "Clicks are disabled in this phase."
+                "Running. Controls: index fingertip=move, thumb+index pinch=left click, "
+                "P=pause all mouse actions, R=reset smoothing, Q/Esc=quit."
             )
 
             paused = False
@@ -175,7 +189,22 @@ class AirMouseApp:
                     tip = hand.landmarks[lm.INDEX_TIP]
                     index_tip = (float(tip[0]), float(tip[1]))
 
-                update = cursor.update(index_tip, paused=paused)
+                # Detect the pinch before moving the cursor.  The click then lands
+                # at the stable position from the previous frame, and the cursor
+                # can be frozen there for the duration of the pinch.
+                # Pausing feeds "no hand" to the gesture engine, which clears its
+                # pinch state and suppresses clicks while paused.
+                gesture_state = gestures.update(
+                    None if paused else hand, width, height
+                )
+                clicked = gesture_state.gesture is Gesture.LEFT_CLICK
+                freeze = (
+                    settings.pinch_lock_cursor
+                    and not paused
+                    and gesture_state.pinched
+                )
+
+                update = cursor.update(index_tip, paused=paused, freeze=freeze)
                 if update.screen_xy is not None:
                     cursor_xy = update.screen_xy
                 status = update.status
@@ -187,6 +216,7 @@ class AirMouseApp:
                         points_px = lm.to_pixel(hand.landmarks, width, height)
                         draw_landmarks(frame, points_px)
                         draw_fingertip(frame, points_px, lm.INDEX_TIP)
+                        draw_pinch(frame, points_px, gesture_state.pinched)
                     draw_hud(
                         frame,
                         fps=fps,
@@ -194,6 +224,10 @@ class AirMouseApp:
                         paused=paused,
                         cursor_xy=cursor_xy,
                         status=status,
+                        pinched=gesture_state.pinched,
+                        pinch_ratio=gesture_state.pinch_ratio,
+                        clicked=clicked,
+                        clicks_enabled=settings.clicks_enabled,
                     )
                     cv2.imshow(PREVIEW_WINDOW, frame)
                     key = cv2.waitKey(1) & 0xFF
@@ -204,9 +238,9 @@ class AirMouseApp:
                         paused = not paused
                         if paused:
                             status = "PAUSED"
-                            logger.info("Cursor movement paused")
+                            logger.info("All mouse actions paused")
                         else:
-                            logger.info("Cursor movement resumed")
+                            logger.info("Mouse actions resumed")
                     if key == ord("r"):
                         cursor.reset_smoothing()
                         logger.info("Smoothing reset")

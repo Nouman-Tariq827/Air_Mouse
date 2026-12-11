@@ -19,6 +19,16 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Settings(click_debounce_ms=-1).validate()
 
+    def test_clicks_enabled_by_default(self) -> None:
+        settings = Settings()
+        self.assertTrue(settings.clicks_enabled)
+        settings.validate()
+
+    def test_pinch_lock_enabled_by_default(self) -> None:
+        settings = Settings()
+        self.assertTrue(settings.pinch_lock_cursor)
+        self.assertFalse(Settings(pinch_lock_cursor=False).pinch_lock_cursor)
+
     def test_cursor_sensitivity_bounds(self) -> None:
         Settings(cursor_sensitivity=0.5).validate()
         Settings(cursor_sensitivity=3.0).validate()

@@ -20,14 +20,20 @@ class FakeMouse:
         self._screen_size = screen_size
         self.moves: list[tuple[int, int]] = []
         self.clicks = 0
+        self._position: tuple[int, int] | None = None
 
     @property
     def screen_size(self) -> tuple[int, int]:
         return self._screen_size
 
+    @property
+    def position(self) -> tuple[int, int] | None:
+        return self._position
+
     def move_to(self, x: float, y: float) -> tuple[int, int]:
         point = (int(round(x)), int(round(y)))
         self.moves.append(point)
+        self._position = point
         return point
 
 
@@ -37,9 +43,16 @@ class CursorMoverTests(unittest.TestCase):
         self.clock = FakeClock()
         self.mover = CursorMover(self.mouse, margin=0.18, clock=self.clock)
 
-    def step(self, tip, *, paused: bool = False, dt: float = 1.0 / 60.0):
+    def step(
+        self,
+        tip,
+        *,
+        paused: bool = False,
+        freeze: bool = False,
+        dt: float = 1.0 / 60.0,
+    ):
         self.clock.advance(dt)
-        return self.mover.update(tip, paused=paused)
+        return self.mover.update(tip, paused=paused, freeze=freeze)
 
     def test_missing_hand_stops_movement(self) -> None:
         update = self.mover.update(None)
@@ -95,6 +108,81 @@ class CursorMoverTests(unittest.TestCase):
             0.8, 0.8, *self.mouse.screen_size, margin=0.18
         )
         self.assertEqual(update.screen_xy, expected)
+
+    def test_freeze_locks_at_actual_cursor_position(self) -> None:
+        normal = self.step((0.5, 0.5))
+        self.assertEqual(normal.screen_xy, (50, 50))
+        move_count = len(self.mouse.moves)
+
+        locked = self.step((0.8, 0.8), freeze=True)
+        self.assertFalse(locked.moving)
+        self.assertEqual(locked.screen_xy, (50, 50))
+        self.assertEqual(locked.status, "PINCH LOCKED")
+        self.assertEqual(len(self.mouse.moves), move_count)
+
+    def test_small_landmark_changes_do_not_move_locked_cursor(self) -> None:
+        self.step((0.5, 0.5))
+        self.step((0.5, 0.5), freeze=True)
+        move_count = len(self.mouse.moves)
+        for tip in ((0.51, 0.49), (0.49, 0.52), (0.53, 0.47), (0.5, 0.5)):
+            update = self.step(tip, freeze=True)
+            self.assertEqual(update.screen_xy, (50, 50))
+            self.assertEqual(update.status, "PINCH LOCKED")
+        self.assertEqual(len(self.mouse.moves), move_count)
+
+    def test_freeze_without_known_position_does_not_move(self) -> None:
+        update = self.step((0.5, 0.5), freeze=True)
+        self.assertIsNone(update.screen_xy)
+        self.assertFalse(update.moving)
+        self.assertEqual(update.status, "PINCH LOCKED")
+        self.assertEqual(self.mouse.moves, [])
+
+    def test_release_resumes_without_jump(self) -> None:
+        self.step((0.5, 0.5))
+        self.step((0.5, 0.5), freeze=True)
+
+        target = map_normalized_to_screen(
+            0.7, 0.7, *self.mouse.screen_size, margin=0.18
+        )
+        first = self.step((0.7, 0.7))
+        assert first.screen_xy is not None
+        distance = (
+            (first.screen_xy[0] - 50) ** 2 + (first.screen_xy[1] - 50) ** 2
+        ) ** 0.5
+        self.assertGreater(distance, 0.0)
+        self.assertLessEqual(distance, 10.0)
+        self.assertEqual(first.status, "ACTIVE")
+
+        for _ in range(40):
+            update = self.step((0.7, 0.7))
+        self.assertEqual(update.screen_xy, target)
+
+    def test_hand_loss_resets_lock(self) -> None:
+        self.step((0.5, 0.5))
+        self.step((0.5, 0.5), freeze=True)
+        lost = self.step(None)
+        self.assertEqual(lost.status, "NO HAND")
+        self.assertIsNone(self.mover.locked_position)
+
+        expected = map_normalized_to_screen(
+            0.3, 0.3, *self.mouse.screen_size, margin=0.18
+        )
+        resumed = self.step((0.3, 0.3))
+        self.assertEqual(resumed.screen_xy, expected)
+
+    def test_pause_clears_lock_without_movement_or_jump(self) -> None:
+        self.step((0.5, 0.5))
+        self.step((0.5, 0.5), freeze=True)
+        move_count = len(self.mouse.moves)
+
+        paused = self.step((0.8, 0.8), paused=True)
+        self.assertEqual(paused.status, "PAUSED")
+        self.assertEqual(len(self.mouse.moves), move_count)
+        self.assertIsNone(self.mover.locked_position)
+
+        resumed = self.step((0.5, 0.5))
+        self.assertEqual(resumed.status, "ACTIVE")
+        self.assertEqual(resumed.screen_xy, (50, 50))
 
     def test_invalid_parameters_rejected(self) -> None:
         with self.assertRaises(ValueError):

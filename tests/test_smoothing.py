@@ -47,6 +47,13 @@ class OneEuroFilterTests(unittest.TestCase):
         filt.reset()
         self.assertEqual(filt(3.0, 1 / 60), 3.0)
 
+    def test_seed_sets_starting_point(self) -> None:
+        filt = OneEuroFilter()
+        filt.seed(10.0)
+        value = filt(20.0, 1 / 60)
+        self.assertGreaterEqual(value, 10.0)
+        self.assertLess(value, 20.0)
+
     def test_non_positive_dt_is_handled(self) -> None:
         filt = OneEuroFilter()
         filt(1.0, 1 / 60)

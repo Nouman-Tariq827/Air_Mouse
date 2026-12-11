@@ -36,16 +36,20 @@ class Settings:
     # Cursor mapping and smoothing.
     active_area_margin: float = 0.18
     cursor_sensitivity: float = 1.0
-    smoothing_min_cutoff: float = 1.0
-    smoothing_beta: float = 0.02
+    smoothing_min_cutoff: float = 0.7
+    smoothing_beta: float = 0.01
     smoothing_derivative_cutoff: float = 1.0
-    cursor_min_move_px: float = 1.0
+    cursor_min_move_px: float = 0.0
 
     # Gesture thresholds (ratios are relative to the hand scale).
+    # A pinch starts below close_ratio and ends above release_ratio (hysteresis).
     pinch_close_ratio: float = 0.28
     pinch_release_ratio: float = 0.45
+    # Minimum time between two pinch clicks, in milliseconds.
     click_debounce_ms: int = 350
-    clicks_enabled: bool = False
+    clicks_enabled: bool = True
+    # Freeze cursor movement while a pinch is active so the click lands stably.
+    pinch_lock_cursor: bool = True
 
     # Logging.
     log_level: str = "INFO"

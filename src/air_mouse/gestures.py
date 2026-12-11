@@ -1,13 +1,12 @@
-"""Gesture recognition state machine (milestone 1).
+"""Gesture recognition state machine.
 
 Implemented now:
-* Point (index only) -> move the cursor.
-* Open palm          -> pause cursor movement.
-* Pinch (thumb+index)-> debounced left click.
+* Single pinch (thumb tip + index tip) -> one left click per pinch.
+* Hysteresis, edge triggering, cooldown and startup arming prevent stray clicks.
+* Point / open-palm pose helpers remain available for future milestones.
 
-Designed but intentionally deferred to the next milestone (right click via two
-quick pinches, pinch-and-hold drag, two-finger scroll) so each behaviour can be
-added and tested on its own.
+Intentionally deferred: double-pinch right click, pinch-and-hold drag and
+two-finger scroll.
 """
 
 from __future__ import annotations
@@ -51,8 +50,12 @@ class GestureEngine:
     """Converts per-frame hand landmarks into high-level gesture events.
 
     Hysteresis: a pinch starts below ``pinch_close_ratio`` but only ends above
-    the larger ``pinch_release_ratio``.  Without it the cursor would emit a
-    stream of click events while the fingers hover near the threshold.
+    the larger ``pinch_release_ratio``.  Clicks are edge triggered (open ->
+    pinched) and rate limited, so holding a pinch never repeats a click.
+
+    A click also requires one open-hand observation first.  This "arming" rule
+    prevents an accidental click on startup, after a pause, or when a pinched
+    hand re-enters the frame.
     """
 
     def __init__(
@@ -76,10 +79,13 @@ class GestureEngine:
         self._clicks_enabled = bool(clicks_enabled)
         self._clock = clock
         self._pinched = False
+        self._armed = False
         self._last_click_time = -math.inf
 
     def reset(self) -> None:
         self._pinched = False
+        self._armed = False
+        self._last_click_time = -math.inf
 
     def update(
         self,
@@ -92,6 +98,7 @@ class GestureEngine:
 
         if hand is None:
             self._pinched = False
+            self._armed = False
             return GestureState(Gesture.NONE, False, None, None, False)
 
         points = lm.to_pixel(hand.landmarks, frame_width, frame_height)
@@ -102,11 +109,18 @@ class GestureEngine:
 
         triggered_click = False
         if pinched_now and not self._pinched:
-            if self._clicks_enabled and now - self._last_click_time >= self._click_debounce_s:
+            if (
+                self._clicks_enabled
+                and self._armed
+                and now - self._last_click_time >= self._click_debounce_s
+            ):
                 self._mouse.left_click()
                 self._last_click_time = now
                 triggered_click = True
                 logger.debug("Left click (pinch ratio=%.3f)", ratio)
+        elif not pinched_now:
+            # Require an observed open pinch before the next click can fire.
+            self._armed = True
         self._pinched = pinched_now
 
         cursor: tuple[float, float] | None = None

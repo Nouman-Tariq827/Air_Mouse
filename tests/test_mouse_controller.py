@@ -33,6 +33,24 @@ class MouseControllerTests(unittest.TestCase):
             self.assertEqual(result, (100, 200))
             fake.moveTo.assert_called_once()
 
+    def test_position_reads_live_cursor_and_falls_back(self) -> None:
+        with patch("air_mouse.mouse_controller.pyautogui") as fake:
+            fake.size.return_value = (1920, 1080)
+            fake.position.return_value = (321, 123)
+            controller = MouseController(min_move_px=0.0)
+            self.assertEqual(controller.position, (321, 123))
+
+            controller.move_to(100, 200)
+            fake.position.side_effect = RuntimeError("cursor unavailable")
+            self.assertEqual(controller.position, (100, 200))
+
+    def test_left_click_uses_left_button(self) -> None:
+        with patch("air_mouse.mouse_controller.pyautogui") as fake:
+            fake.size.return_value = (1920, 1080)
+            controller = MouseController()
+            controller.left_click()
+            fake.click.assert_called_once_with(button="left", _pause=False)
+
     def test_cursor_pipeline_never_clicks(self) -> None:
         with patch("air_mouse.mouse_controller.pyautogui") as fake:
             fake.size.return_value = (1920, 1080)

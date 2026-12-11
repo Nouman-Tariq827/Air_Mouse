@@ -36,6 +36,19 @@ class MouseController:
     def screen_size(self) -> tuple[int, int]:
         return self._screen_size
 
+    @property
+    def position(self) -> tuple[int, int] | None:
+        """Current OS cursor position, falling back to the last known value.
+
+        Reading the live position is important when locking the cursor for a
+        pinch: the lock must match where the click will actually land.
+        """
+        try:
+            point = pyautogui.position()
+            return int(point[0]), int(point[1])
+        except Exception:
+            return self._last_position
+
     def _clamp_to_screen(self, x: float, y: float) -> tuple[int, int]:
         """Clamp to valid pixels while avoiding PyAutoGUI's corner fail-safe.
 
