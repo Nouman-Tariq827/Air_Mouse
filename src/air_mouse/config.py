@@ -36,10 +36,11 @@ class Settings:
     # Cursor mapping and smoothing.
     active_area_margin: float = 0.18
     cursor_sensitivity: float = 1.0
-    smoothing_min_cutoff: float = 0.7
-    smoothing_beta: float = 0.01
+    smoothing_min_cutoff: float = 0.25
+    smoothing_beta: float = 0.015
     smoothing_derivative_cutoff: float = 1.0
     cursor_min_move_px: float = 0.0
+    cursor_deadzone_px: float = 2.5
 
     # Gesture thresholds (ratios are relative to the hand scale).
     # A pinch starts below close_ratio and ends above release_ratio (hysteresis).

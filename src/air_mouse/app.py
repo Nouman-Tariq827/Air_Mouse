@@ -146,6 +146,7 @@ class AirMouseApp:
                 smoothing_min_cutoff=settings.smoothing_min_cutoff,
                 smoothing_beta=settings.smoothing_beta,
                 smoothing_derivative_cutoff=settings.smoothing_derivative_cutoff,
+                deadzone_px=settings.cursor_deadzone_px,
             )
             gestures = GestureEngine(
                 mouse,

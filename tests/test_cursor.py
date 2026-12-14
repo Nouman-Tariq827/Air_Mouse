@@ -109,6 +109,29 @@ class CursorMoverTests(unittest.TestCase):
         )
         self.assertEqual(update.screen_xy, expected)
 
+    def test_deadzone_suppresses_micro_jitter(self) -> None:
+        mover = CursorMover(self.mouse, margin=0.18, deadzone_px=2.5, clock=self.clock)
+        start = mover.update((0.5, 0.5), timestamp=self.clock.now)
+        self.assertEqual(start.screen_xy, (50, 50))
+
+        for _ in range(12):
+            self.clock.advance(1.0 / 60.0)
+            update = mover.update((0.503, 0.5), timestamp=self.clock.now)
+            self.assertEqual(update.screen_xy, (50, 50))
+
+        self.clock.advance(1.0 / 60.0)
+        moved = mover.update((0.54, 0.5), timestamp=self.clock.now)
+        assert moved.screen_xy is not None
+        self.assertGreater(moved.screen_xy[0], 50)
+
+    def test_resume_eases_without_jump(self) -> None:
+        self.step((0.5, 0.5))
+        self.step((0.5, 0.5), freeze=True)
+        first = self.step((0.8, 0.8))
+        assert first.screen_xy is not None
+        self.assertLessEqual(first.screen_xy[0] - 50, 15)
+        self.assertLessEqual(first.screen_xy[1] - 50, 15)
+
     def test_freeze_locks_at_actual_cursor_position(self) -> None:
         normal = self.step((0.5, 0.5))
         self.assertEqual(normal.screen_xy, (50, 50))

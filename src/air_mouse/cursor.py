@@ -54,15 +54,19 @@ class CursorMover:
         smoothing_min_cutoff: float = 1.0,
         smoothing_beta: float = 0.02,
         smoothing_derivative_cutoff: float = 1.0,
+        deadzone_px: float = 0.0,
         clock=time.perf_counter,
     ) -> None:
         if not 0.0 <= margin < 0.5:
             raise ValueError("margin must be in [0, 0.5)")
         if sensitivity <= 0:
             raise ValueError("sensitivity must be positive")
+        if deadzone_px < 0:
+            raise ValueError("deadzone_px must be non-negative")
         self._mouse = mouse
         self._margin = float(margin)
         self._sensitivity = float(sensitivity)
+        self._deadzone_px = float(deadzone_px)
         self._clock = clock
         self._filter_x = OneEuroFilter(
             smoothing_min_cutoff, smoothing_beta, smoothing_derivative_cutoff
@@ -75,6 +79,7 @@ class CursorMover:
         self._locked_position: tuple[int, int] | None = None
         self._resume_position: tuple[int, int] | None = None
         self._resume_frames = 0
+        self._output_position: tuple[int, int] | None = None
 
     def reset_smoothing(self) -> None:
         self._filter_x.reset()
@@ -84,6 +89,7 @@ class CursorMover:
         self._locked_position = None
         self._resume_position = None
         self._resume_frames = 0
+        self._output_position = None
 
     @property
     def locked_position(self) -> tuple[int, int] | None:
@@ -120,6 +126,7 @@ class CursorMover:
             self._locked_position = lock
             self._resume_position = None
             self._resume_frames = 0
+            self._output_position = lock
             # Clear filter history so the next non-frozen frame resumes from the
             # locked position instead of "catching up" to post-pinch movement.
             self._filter_x.reset()
@@ -161,11 +168,12 @@ class CursorMover:
 
         if self._resume_position is not None:
             resume_x, resume_y = self._resume_position
-            next_x = resume_x + 0.2 * (filtered_x - resume_x)
-            next_y = resume_y + 0.2 * (filtered_y - resume_y)
+            next_x = resume_x + 0.12 * (filtered_x - resume_x)
+            next_y = resume_y + 0.12 * (filtered_y - resume_y)
             actual = self._mouse.move_to(next_x, next_y)
             if actual is None:
                 actual = (int(round(next_x)), int(round(next_y)))
+            self._output_position = actual
             self._resume_position = actual
             self._resume_frames += 1
             # Keep the filter state on the real cursor path so the next frame
@@ -174,13 +182,26 @@ class CursorMover:
             self._filter_y.seed(actual[1])
             dx = filtered_x - actual[0]
             dy = filtered_y - actual[1]
-            if dx * dx + dy * dy <= 2.25 or self._resume_frames >= 12:
+            if dx * dx + dy * dy <= 1.0 or self._resume_frames >= 20:
                 self._resume_position = None
             return CursorUpdate(actual, True, "ACTIVE")
+
+        if self._output_position is not None and self._deadzone_px > 0.0:
+            dx = filtered_x - self._output_position[0]
+            dy = filtered_y - self._output_position[1]
+            distance = (dx * dx + dy * dy) ** 0.5
+            if distance < self._deadzone_px:
+                # Ignore micro-jitter while staying still, but keep filter state
+                # aligned so real movement starts smoothly.
+                self._was_moving = True
+                self._filter_x.seed(self._output_position[0])
+                self._filter_y.seed(self._output_position[1])
+                return CursorUpdate(self._output_position, True, "ACTIVE")
 
         actual = self._mouse.move_to(filtered_x, filtered_y)
         self._was_moving = True
 
         if actual is None:
             actual = (int(round(filtered_x)), int(round(filtered_y)))
+        self._output_position = actual
         return CursorUpdate(actual, True, "ACTIVE")
