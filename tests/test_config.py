@@ -1,4 +1,4 @@
-import unittest
+﻿import unittest
 
 from air_mouse.config import Settings
 
@@ -18,6 +18,14 @@ class SettingsTests(unittest.TestCase):
     def test_negative_debounce_rejected(self) -> None:
         with self.assertRaises(ValueError):
             Settings(click_debounce_ms=-1).validate()
+
+    def test_negative_double_pinch_window_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            Settings(double_pinch_window_ms=-1).validate()
+
+    def test_negative_min_pinch_duration_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            Settings(min_pinch_duration_ms=-1).validate()
 
     def test_clicks_enabled_by_default(self) -> None:
         settings = Settings()

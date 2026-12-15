@@ -1,4 +1,4 @@
-"""Application settings.
+﻿"""Application settings.
 
 A frozen dataclass keeps configuration explicit, typed and side-effect free.
 CLI flags create modified copies with :func:`dataclasses.replace`, which also
@@ -48,6 +48,10 @@ class Settings:
     pinch_release_ratio: float = 0.45
     # Minimum time between two pinch clicks, in milliseconds.
     click_debounce_ms: int = 350
+    # Max gap between first release and second pinch start to count as double.
+    double_pinch_window_ms: int = 400
+    # Ignore pinches shorter than this (0 keeps legacy behavior).
+    min_pinch_duration_ms: int = 0
     clicks_enabled: bool = True
     # Freeze cursor movement while a pinch is active so the click lands stably.
     pinch_lock_cursor: bool = True
@@ -67,5 +71,9 @@ class Settings:
             )
         if self.click_debounce_ms < 0:
             raise ValueError("click_debounce_ms must be non-negative")
+        if self.double_pinch_window_ms < 0:
+            raise ValueError("double_pinch_window_ms must be non-negative")
+        if self.min_pinch_duration_ms < 0:
+            raise ValueError("min_pinch_duration_ms must be non-negative")
         if self.target_fps <= 0:
             raise ValueError("target_fps must be positive")

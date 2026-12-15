@@ -1,4 +1,4 @@
-"""Application orchestrator and CLI entry point."""
+﻿"""Application orchestrator and CLI entry point."""
 
 from __future__ import annotations
 
@@ -153,6 +153,8 @@ class AirMouseApp:
                 pinch_close_ratio=settings.pinch_close_ratio,
                 pinch_release_ratio=settings.pinch_release_ratio,
                 click_debounce_s=settings.click_debounce_ms / 1000.0,
+                double_pinch_window_s=settings.double_pinch_window_ms / 1000.0,
+                min_pinch_duration_s=settings.min_pinch_duration_ms / 1000.0,
                 clicks_enabled=settings.clicks_enabled,
             )
 
@@ -190,11 +192,11 @@ class AirMouseApp:
                     tip = hand.landmarks[lm.INDEX_TIP]
                     index_tip = (float(tip[0]), float(tip[1]))
 
-                # Detect the pinch before moving the cursor.  The click then lands
-                # at the stable position from the previous frame, and the cursor
-                # can be frozen there for the duration of the pinch.
-                # Pausing feeds "no hand" to the gesture engine, which clears its
-                # pinch state and suppresses clicks while paused.
+                # Detect pinch/click state before moving the cursor. The click lands
+                # at the stable locked position, and the cursor stays frozen
+                # through both pinches and the double-pinch waiting window.
+                # Pausing feeds \"no hand\" to the gesture engine, which cancels
+                # any pending/incomplete gesture safely.
                 gesture_state = gestures.update(
                     None if paused else hand, width, height
                 )
@@ -326,3 +328,5 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+

@@ -1,4 +1,4 @@
-"""On-screen debug overlay drawn with OpenCV primitives."""
+﻿"""On-screen debug overlay drawn with OpenCV primitives."""
 
 from __future__ import annotations
 
@@ -70,12 +70,15 @@ def draw_hud(
     status: str | None = None,
     pinched: bool = False,
     pinch_ratio: float | None = None,
-    clicked: bool = False,
+    action: str = "none",
     clicks_enabled: bool = True,
+    phase: str = "idle",
+    pending_left_click: bool = False,
+    double_pinch_remaining_s: float | None = None,
 ) -> None:
     height = frame.shape[0]
     lines = [
-        "AI Air Mouse - air cursor + click",
+        "AI Air Mouse - single/double pinch",
         f"FPS: {fps:5.1f}",
         f"Hands: {hands}",
         f"Status: {status or ('PAUSED' if paused else 'ACTIVE')}",
@@ -89,8 +92,19 @@ def draw_hud(
     else:
         pinch_label = "PINCH DETECTED" if pinched else "OPEN"
         lines.append(f"Pinch: {pinch_label} ({pinch_ratio:.2f})")
-    if clicked:
+    if pending_left_click:
+        remaining_ms = int(round((double_pinch_remaining_s or 0.0) * 1000))
+        lines.append(f"Gesture: WAITING FOR SECOND PINCH ({remaining_ms} ms)")
+    elif phase == "first_pinch":
+        lines.append("Gesture: PINCH DETECTED (1st)")
+    elif phase == "second_pinch":
+        lines.append("Gesture: SECOND PINCH")
+    else:
+        lines.append(f"Gesture: {phase.upper()}")
+    if action == "left_click":
         lines.append("Action: LEFT CLICK")
+    elif action == "right_click":
+        lines.append("Action: RIGHT CLICK")
     else:
         lines.append(f"Click: {'enabled' if clicks_enabled else 'disabled'}")
     lines.append("Keys: Q/Esc quit  P pause  R reset")
@@ -98,7 +112,7 @@ def draw_hud(
     line_height = 24
     box_height = line_height * len(lines) + 10
     overlay = frame.copy()
-    cv2.rectangle(overlay, (8, height - box_height - 8), (420, height - 8), _HUD_BG, -1)
+    cv2.rectangle(overlay, (8, height - box_height - 8), (520, height - 8), _HUD_BG, -1)
     cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
 
     color = _HUD_COLOR
@@ -106,8 +120,10 @@ def draw_hud(
         color = _PAUSE_COLOR
     elif status == "NO HAND":
         color = _PAUSE_COLOR
-    elif clicked:
+    elif action in ("left_click", "right_click"):
         color = _CLICK_COLOR
+    elif pending_left_click:
+        color = _OPEN_COLOR
 
     for index, text in enumerate(lines):
         y = height - box_height + 20 + index * line_height

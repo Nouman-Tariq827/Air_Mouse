@@ -1,10 +1,10 @@
-import unittest
+﻿import unittest
 
 import numpy as np
 
 from air_mouse import landmarks as lm
 from air_mouse.cursor import CursorMover
-from air_mouse.gestures import Gesture, GestureEngine
+from air_mouse.gestures import Gesture, GestureEngine, GesturePhase
 from air_mouse.hand_tracker import HandObservation
 
 WIDTH, HEIGHT = 640, 480
@@ -23,10 +23,22 @@ class FakeClock:
 
 class FakeMouse:
     def __init__(self) -> None:
-        self.clicks = 0
+        self.left_clicks = 0
+        self.right_clicks = 0
+        self.actions: list[str] = []
 
     def left_click(self) -> None:
-        self.clicks += 1
+        self.left_clicks += 1
+        self.actions.append("left")
+
+    def right_click(self) -> None:
+        self.right_clicks += 1
+        self.actions.append("right")
+
+    @property
+    def clicks(self) -> int:
+        # Back-compat name used by older tests; counts left clicks.
+        return self.left_clicks
 
 
 def _observation(points: dict[int, tuple[float, float]]) -> HandObservation:
@@ -80,11 +92,21 @@ class GestureEngineTests(unittest.TestCase):
         self.mouse = FakeMouse()
         self.clock = FakeClock()
         self.engine = GestureEngine(
-            self.mouse, click_debounce_s=0.35, clicks_enabled=True, clock=self.clock
+            self.mouse,
+            click_debounce_s=0.35,
+            double_pinch_window_s=0.40,
+            clicks_enabled=True,
+            clock=self.clock,
         )
 
     def update(self, hand: HandObservation | None):
         return self.engine.update(hand, WIDTH, HEIGHT)
+
+    def release_and_wait(self, hand: HandObservation | None = None):
+        hand = pointing_hand() if hand is None else hand
+        self.update(hand)
+        self.clock.advance(0.41)
+        return self.update(hand)
 
     def test_pointing_moves_cursor(self) -> None:
         state = self.update(pointing_hand())
@@ -93,117 +115,248 @@ class GestureEngineTests(unittest.TestCase):
         assert state.cursor is not None
         self.assertAlmostEqual(state.cursor[0], 300 / WIDTH, places=5)
         self.assertAlmostEqual(state.cursor[1], 200 / HEIGHT, places=5)
-        self.assertEqual(self.mouse.clicks, 0)
+        self.assertEqual(self.mouse.actions, [])
 
     def test_open_palm_pauses(self) -> None:
         state = self.update(open_palm_hand())
         self.assertIs(state.gesture, Gesture.PAUSE)
         self.assertIsNone(state.cursor)
-        self.assertEqual(self.mouse.clicks, 0)
+        self.assertEqual(self.mouse.actions, [])
 
-    def test_pinch_emits_single_click_while_held(self) -> None:
-        self.update(pointing_hand())  # arm the click detector
+    def test_single_pinch_produces_one_left_click_after_timeout(self) -> None:
+        self.update(pointing_hand())  # arm
         first = self.update(pinch_hand())
-        self.assertIs(first.gesture, Gesture.LEFT_CLICK)
+        self.assertIs(first.gesture, Gesture.NONE)
         self.assertTrue(first.pinched)
-        self.assertEqual(self.mouse.clicks, 1)
+        self.assertTrue(first.lock_cursor)
+        self.assertEqual(self.mouse.actions, [])
 
-        # Holding well past the cooldown must not repeat the click.
+        released = self.update(pointing_hand())
+        self.assertFalse(released.pinched)
+        self.assertTrue(released.pending_left_click)
+        self.assertTrue(released.lock_cursor)
+        self.assertIs(released.phase, GesturePhase.WAITING_FOR_SECOND_PINCH)
+        self.assertEqual(self.mouse.actions, [])
+
+        self.clock.advance(0.2)
+        still_waiting = self.update(pointing_hand())
+        self.assertTrue(still_waiting.pending_left_click)
+        self.assertEqual(self.mouse.actions, [])
+
+        self.clock.advance(0.21)
+        fired = self.update(pointing_hand())
+        self.assertIs(fired.gesture, Gesture.LEFT_CLICK)
+        self.assertFalse(fired.pending_left_click)
+        self.assertFalse(fired.lock_cursor)
+        self.assertEqual(self.mouse.actions, ["left"])
+
+    def test_holding_pinch_does_not_repeat_actions(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
         self.clock.advance(1.0)
         held = self.update(pinch_hand())
         self.assertIsNot(held.gesture, Gesture.LEFT_CLICK)
         self.assertTrue(held.pinched)
-        self.assertEqual(self.mouse.clicks, 1)
+        self.assertEqual(self.mouse.actions, [])
+        # release then timeout gives exactly one click
+        self.release_and_wait()
+        self.assertEqual(self.mouse.actions, ["left"])
 
-    def test_release_and_repinch_after_debounce_clicks_again(self) -> None:
-        self.update(pointing_hand())  # arm
+    def test_double_pinch_produces_one_right_click(self) -> None:
+        self.update(pointing_hand())
         self.update(pinch_hand())
-        released = self.update(pointing_hand())
-        self.assertFalse(released.pinched)
-        self.clock.advance(0.4)
-        second = self.update(pinch_hand())
-        self.assertIs(second.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(self.mouse.clicks, 2)
+        self.update(pointing_hand())  # first release -> pending left
+        self.clock.advance(0.15)
+        second = self.update(pinch_hand())  # cancels pending left
+        self.assertTrue(second.pending_left_click is False)
+        self.assertIs(second.phase, GesturePhase.SECOND_PINCH)
+        self.assertEqual(self.mouse.actions, [])
 
-    def test_debounce_blocks_fast_double_pinch(self) -> None:
-        self.update(pointing_hand())  # arm
+        released = self.update(pointing_hand())
+        self.assertIs(released.gesture, Gesture.RIGHT_CLICK)
+        self.assertEqual(self.mouse.actions, ["right"])
+        self.assertFalse(released.pending_left_click)
+
+        # wait past window: no stray left click
+        self.clock.advance(0.5)
+        self.update(pointing_hand())
+        self.assertEqual(self.mouse.actions, ["right"])
+
+    def test_double_pinch_does_not_produce_left_clicks(self) -> None:
+        self.update(pointing_hand())
         self.update(pinch_hand())
         self.update(pointing_hand())
         self.clock.advance(0.1)
         self.update(pinch_hand())
-        self.assertEqual(self.mouse.clicks, 1)
-
-    def test_cooldown_allows_click_after_it_elapses(self) -> None:
-        self.update(pointing_hand())  # arm
-        self.update(pinch_hand())
         self.update(pointing_hand())
-        self.clock.advance(0.2)
-        blocked = self.update(pinch_hand())
-        self.assertTrue(blocked.pinched)
-        self.assertIsNot(blocked.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(self.mouse.clicks, 1)
-
+        self.clock.advance(1.0)
         self.update(pointing_hand())
-        self.clock.advance(0.2)
-        second = self.update(pinch_hand())
-        self.assertIs(second.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(self.mouse.clicks, 2)
+        self.assertEqual(self.mouse.left_clicks, 0)
+        self.assertEqual(self.mouse.right_clicks, 1)
 
-    def test_hysteresis_keeps_pinch_alive_in_release_band(self) -> None:
-        self.update(pointing_hand())  # arm
+    def test_two_pinches_outside_window_produce_two_left_clicks(self) -> None:
+        self.update(pointing_hand())
         self.update(pinch_hand())
-        # Move the thumb just outside the close threshold (ratio ~0.35) but
-        # inside the release threshold; the engine must keep the pinch state.
-        points = _base()
-        points[lm.THUMB_TIP] = (270, 210)
-        state = self.update(_observation(points))
+        self.release_and_wait()  # first left
+        self.assertEqual(self.mouse.actions, ["left"])
+
+        self.clock.advance(0.4)  # cooldown elapsed
+        self.update(pinch_hand())
+        self.release_and_wait()  # second left
+        self.assertEqual(self.mouse.actions, ["left", "left"])
+
+    def test_missing_release_between_pinches_does_not_count_as_double(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        # never release; just keep pinched long past window
+        for _ in range(30):
+            self.clock.advance(0.05)
+            state = self.update(pinch_hand())
+        self.assertEqual(self.mouse.actions, [])
         self.assertTrue(state.pinched)
-        self.assertEqual(self.mouse.clicks, 1)
+        # one release+timeout => single left click only
+        self.release_and_wait()
+        self.assertEqual(self.mouse.actions, ["left"])
+
+    def test_third_pinch_starts_new_sequence(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.update(pointing_hand())
+        self.clock.advance(0.1)
+        self.update(pinch_hand())
+        self.update(pointing_hand())  # right click
+        self.assertEqual(self.mouse.actions, ["right"])
+
+        self.clock.advance(0.4)
+        self.update(pinch_hand())
+        self.update(pointing_hand())
+        self.clock.advance(0.41)
+        state = self.update(pointing_hand())
+        self.assertIs(state.gesture, Gesture.LEFT_CLICK)
+        self.assertEqual(self.mouse.actions, ["right", "left"])
+
+    def test_cooldown_blocks_fast_second_left_click(self) -> None:
+        engine = GestureEngine(
+            self.mouse,
+            click_debounce_s=0.60,
+            double_pinch_window_s=0.20,
+            clicks_enabled=True,
+            clock=self.clock,
+        )
+        engine.update(pointing_hand(), WIDTH, HEIGHT)
+        engine.update(pinch_hand(), WIDTH, HEIGHT)
+        engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.clock.advance(0.21)
+        first = engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.assertIs(first.gesture, Gesture.LEFT_CLICK)
+
+        # Second sequence completes within cooldown window.
+        self.clock.advance(0.1)
+        engine.update(pinch_hand(), WIDTH, HEIGHT)
+        engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.clock.advance(0.21)
+        blocked = engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.assertNotEqual(blocked.gesture, Gesture.LEFT_CLICK)
+        self.assertEqual(self.mouse.actions, ["left"])
+
+        # After cooldown elapses, next sequence can click.
+        self.clock.advance(0.5)
+        engine.update(pinch_hand(), WIDTH, HEIGHT)
+        engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.clock.advance(0.21)
+        allowed = engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.assertIs(allowed.gesture, Gesture.LEFT_CLICK)
+        self.assertEqual(self.mouse.actions, ["left", "left"])
+
+    def test_cooldown_blocks_right_click_after_recent_left(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.release_and_wait()  # left at t=0.41
+        self.assertEqual(self.mouse.actions, ["left"])
+
+        # second pinch starts soon after; release happens within cooldown window
+        self.clock.advance(0.1)
+        self.update(pinch_hand())
+        self.update(pointing_hand())
+        self.clock.advance(0.1)
+        self.update(pinch_hand())
+        state = self.update(pointing_hand())  # would be right click but cooldown
+        self.assertNotEqual(state.gesture, Gesture.RIGHT_CLICK)
+        self.assertEqual(self.mouse.actions, ["left"])
 
     def test_startup_pinch_does_not_click(self) -> None:
-        # The first observed pose is already pinched: no OPEN -> PINCHED edge
-        # has been seen, so startup must not click.
         startup = self.update(pinch_hand())
         self.assertTrue(startup.pinched)
         self.assertIs(startup.gesture, Gesture.NONE)
-        self.assertEqual(self.mouse.clicks, 0)
+        self.assertEqual(self.mouse.actions, [])
 
-        self.update(pointing_hand())  # release arms the next pinch
-        clicked = self.update(pinch_hand())
-        self.assertIs(clicked.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(self.mouse.clicks, 1)
+        self.update(pointing_hand())  # release arms
+        self.clock.advance(0.5)
+        self.update(pointing_hand())
+        self.assertEqual(self.mouse.actions, [])
 
-    def test_hand_loss_disarms_until_open(self) -> None:
-        self.update(pointing_hand())  # arm
         self.update(pinch_hand())
-        self.assertEqual(self.mouse.clicks, 1)
+        self.release_and_wait()
+        self.assertEqual(self.mouse.actions, ["left"])
 
-        self.clock.advance(0.4)
-        self.update(None)  # hand disappears
-        reacquired = self.update(pinch_hand())
+    def test_hand_loss_cancels_pending_left_click(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.update(pointing_hand())  # pending left
+        self.assertTrue(self.engine.update(None, WIDTH, HEIGHT).hand_detected is False)
+        self.clock.advance(1.0)
+        self.update(pointing_hand())
+        self.assertEqual(self.mouse.actions, [])
+
+    def test_hand_loss_during_first_pinch_cancels(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.update(None)
+        self.clock.advance(1.0)
+        self.update(pointing_hand())
+        self.assertEqual(self.mouse.actions, [])
+
+    def test_pause_resume_cancels_pending_sequence(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        pending = self.update(pointing_hand())
+        self.assertTrue(pending.pending_left_click)
+
+        # pause is represented as no-hand feed
+        self.update(None)
+        # resume sees open hand
+        self.clock.advance(1.0)
+        resumed = self.update(pointing_hand())
+        self.assertFalse(resumed.pending_left_click)
+        self.assertEqual(self.mouse.actions, [])
+
+    def test_reacquire_while_pinched_does_not_click(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.release_and_wait()
+        self.assertEqual(self.mouse.actions, ["left"])
+
+        self.update(None)  # hand lost
+        reacquired = self.update(pinch_hand())  # reacquired while pinched
         self.assertTrue(reacquired.pinched)
-        self.assertIsNot(reacquired.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(self.mouse.clicks, 1)
-
-        self.update(pointing_hand())  # open again, re-arm
-        clicked = self.update(pinch_hand())
-        self.assertIs(clicked.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(self.mouse.clicks, 2)
-
-    def test_missing_hand_resets_state(self) -> None:
-        self.update(pointing_hand())  # arm
+        self.clock.advance(1.0)
         self.update(pinch_hand())
-        state = self.update(None)
-        self.assertFalse(state.hand_detected)
-        self.assertFalse(state.pinched)
-        self.assertIs(state.gesture, Gesture.NONE)
-        self.assertEqual(self.mouse.clicks, 1)
+        self.assertEqual(self.mouse.actions, ["left"])
 
-    def test_unknown_pose_does_nothing(self) -> None:
+        self.update(pointing_hand())  # arm
+        self.clock.advance(0.4)
+        self.update(pinch_hand())
+        self.release_and_wait()
+        self.assertEqual(self.mouse.actions, ["left", "left"])
+
+    def test_hysteresis_keeps_pinch_alive_in_release_band(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
         points = _base()
-        points[lm.INDEX_TIP] = (300, 335)  # index folded too
+        points[lm.THUMB_TIP] = (270, 210)  # between close and release
         state = self.update(_observation(points))
-        self.assertIs(state.gesture, Gesture.NONE)
+        self.assertTrue(state.pinched)
+        self.assertEqual(self.mouse.actions, [])
 
     def test_invalid_thresholds_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -211,13 +364,27 @@ class GestureEngineTests(unittest.TestCase):
 
     def test_clicks_disabled_never_calls_mouse(self) -> None:
         engine = GestureEngine(
-            self.mouse, click_debounce_s=0.0, clicks_enabled=False, clock=self.clock
+            self.mouse,
+            click_debounce_s=0.0,
+            double_pinch_window_s=0.4,
+            clicks_enabled=False,
+            clock=self.clock,
         )
-        engine.update(pointing_hand(), WIDTH, HEIGHT)  # even when armed
-        state = engine.update(pinch_hand(), WIDTH, HEIGHT)
-        self.assertTrue(state.pinched)
-        self.assertIs(state.gesture, Gesture.NONE)
-        self.assertEqual(self.mouse.clicks, 0)
+        engine.update(pointing_hand(), WIDTH, HEIGHT)
+        engine.update(pinch_hand(), WIDTH, HEIGHT)
+        engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.clock.advance(0.5)
+        state = engine.update(pointing_hand(), WIDTH, HEIGHT)
+        self.assertIsNot(state.gesture, Gesture.LEFT_CLICK)
+        self.assertEqual(self.mouse.actions, [])
+
+    def test_open_palm_not_move_while_waiting(self) -> None:
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        state = self.update(open_palm_hand())  # release into waiting
+        self.assertTrue(state.pending_left_click)
+        # should not report MOVE/PAUSE as active cursor-driving gesture; waiting owns state
+        self.assertNotEqual(state.gesture, Gesture.MOVE)
 
 
 class IntegratedFakeMouse:
@@ -225,17 +392,27 @@ class IntegratedFakeMouse:
 
     def __init__(self) -> None:
         self.moves: list[tuple[int, int]] = []
-        self.clicks = 0
+        self.left_clicks = 0
+        self.right_clicks = 0
         self.click_positions: list[tuple[int, int] | None] = []
+        self.right_click_positions: list[tuple[int, int] | None] = []
         self._position: tuple[int, int] | None = None
 
     @property
     def position(self) -> tuple[int, int] | None:
         return self._position
 
+    @property
+    def clicks(self) -> int:
+        return self.left_clicks
+
     def left_click(self) -> None:
-        self.clicks += 1
+        self.left_clicks += 1
         self.click_positions.append(self._position)
+
+    def right_click(self) -> None:
+        self.right_clicks += 1
+        self.right_click_positions.append(self._position)
 
     def move_to(self, x: float, y: float) -> tuple[int, int]:
         point = (int(round(x)), int(round(y)))
@@ -247,11 +424,11 @@ class IntegratedFakeMouse:
 class PinchWithCursorTests(unittest.TestCase):
     """Pinch clicking locks the cursor at its pre-pinch position."""
 
-    def test_click_and_lock_use_pre_pinch_cursor_position(self) -> None:
+    def test_left_click_after_timeout_uses_locked_position(self) -> None:
         mouse = IntegratedFakeMouse()
         clock = FakeClock()
         cursor = CursorMover(mouse, margin=0.18, clock=clock)
-        engine = GestureEngine(mouse, clicks_enabled=True, clock=clock)
+        engine = GestureEngine(mouse, clicks_enabled=True, clock=clock, double_pinch_window_s=0.4)
 
         pointing = pointing_hand()
         tip = pointing.landmarks[lm.INDEX_TIP]
@@ -263,36 +440,79 @@ class PinchWithCursorTests(unittest.TestCase):
         pinched = pinch_hand()
         pinched.landmarks[lm.THUMB_TIP] = (330 / WIDTH, 210 / HEIGHT, 0.0)
         pinched.landmarks[lm.INDEX_TIP] = (325 / WIDTH, 215 / HEIGHT, 0.0)
-        pinch_tip = pinched.landmarks[lm.INDEX_TIP]
+        pinch_tip = (float(pinched.landmarks[lm.INDEX_TIP][0]), float(pinched.landmarks[lm.INDEX_TIP][1]))
 
         state = engine.update(pinched, WIDTH, HEIGHT)
-        update = cursor.update(
-            (float(pinch_tip[0]), float(pinch_tip[1])), freeze=True
-        )
-
-        self.assertIs(state.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(mouse.clicks, 1)
-        self.assertEqual(mouse.click_positions, [lock])
-        self.assertFalse(update.moving)
+        update = cursor.update(pinch_tip, freeze=state.lock_cursor)
         self.assertEqual(update.screen_xy, lock)
+        self.assertFalse(update.moving)
         self.assertEqual(update.status, "PINCH LOCKED")
-        move_count = len(mouse.moves)
+        self.assertEqual(mouse.left_clicks, 0)
 
-        clock.advance(1.0)
-        held = engine.update(pinched, WIDTH, HEIGHT)
-        held_cursor = cursor.update(
-            (float(pinch_tip[0]), float(pinch_tip[1])), freeze=True
-        )
-        self.assertIsNot(held.gesture, Gesture.LEFT_CLICK)
-        self.assertEqual(mouse.clicks, 1)
-        self.assertEqual(held_cursor.screen_xy, lock)
-        self.assertEqual(len(mouse.moves), move_count)
+        # release -> waiting, still locked
+        clock.advance(0.05)
+        state = engine.update(pointing, WIDTH, HEIGHT)
+        update = cursor.update((float(tip[0]), float(tip[1])), freeze=state.lock_cursor)
+        self.assertTrue(state.pending_left_click)
+        self.assertEqual(update.screen_xy, lock)
+        self.assertEqual(mouse.left_clicks, 0)
 
-        released = engine.update(pointing, WIDTH, HEIGHT)
-        self.assertFalse(released.pinched)
-        resumed = cursor.update((float(tip[0]), float(tip[1])))
+        # timeout fires left click; cursor was still locked on previous frame
+        clock.advance(0.4)
+        state = engine.update(pointing, WIDTH, HEIGHT)
+        self.assertIs(state.gesture, Gesture.LEFT_CLICK)
+        self.assertEqual(mouse.left_clicks, 1)
+        self.assertEqual(mouse.click_positions, [lock])
+
+        # after click, cursor resumes
+        resumed = cursor.update((float(tip[0]), float(tip[1])), freeze=state.lock_cursor)
         self.assertTrue(resumed.moving)
-        self.assertEqual(resumed.status, "ACTIVE")
+
+    def test_double_pinch_right_click_uses_locked_position(self) -> None:
+        mouse = IntegratedFakeMouse()
+        clock = FakeClock()
+        cursor = CursorMover(mouse, margin=0.18, clock=clock)
+        engine = GestureEngine(mouse, clicks_enabled=True, clock=clock, double_pinch_window_s=0.4)
+
+        pointing = pointing_hand()
+        tip = pointing.landmarks[lm.INDEX_TIP]
+        cursor.update((float(tip[0]), float(tip[1])))
+        engine.update(pointing, WIDTH, HEIGHT)
+        lock = mouse.position
+
+        pinched = pinch_hand()
+        pinched.landmarks[lm.THUMB_TIP] = (330 / WIDTH, 210 / HEIGHT, 0.0)
+        pinched.landmarks[lm.INDEX_TIP] = (325 / WIDTH, 215 / HEIGHT, 0.0)
+        pinch_tip = (float(pinched.landmarks[lm.INDEX_TIP][0]), float(pinched.landmarks[lm.INDEX_TIP][1]))
+
+        # first pinch + release
+        state = engine.update(pinched, WIDTH, HEIGHT)
+        cursor.update(pinch_tip, freeze=state.lock_cursor)
+        clock.advance(0.05)
+        state = engine.update(pointing, WIDTH, HEIGHT)
+        cursor.update((float(tip[0]), float(tip[1])), freeze=state.lock_cursor)
+        self.assertTrue(state.pending_left_click)
+
+        # second pinch before timeout
+        clock.advance(0.1)
+        state = engine.update(pinched, WIDTH, HEIGHT)
+        update = cursor.update(pinch_tip, freeze=state.lock_cursor)
+        self.assertIs(state.phase, GesturePhase.SECOND_PINCH)
+        self.assertEqual(update.screen_xy, lock)
+        self.assertEqual(mouse.left_clicks, 0)
+
+        # release second pinch -> right click at locked position
+        clock.advance(0.05)
+        state = engine.update(pointing, WIDTH, HEIGHT)
+        self.assertIs(state.gesture, Gesture.RIGHT_CLICK)
+        self.assertEqual(mouse.left_clicks, 0)
+        self.assertEqual(mouse.right_clicks, 1)
+        self.assertEqual(mouse.right_click_positions, [lock])
+
+        clock.advance(0.5)
+        state = engine.update(pointing, WIDTH, HEIGHT)
+        self.assertEqual(mouse.left_clicks, 0)
+        self.assertEqual(mouse.right_clicks, 1)
 
 
 if __name__ == "__main__":

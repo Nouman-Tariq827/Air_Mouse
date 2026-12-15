@@ -1,25 +1,25 @@
-# AI Air Mouse
+﻿# AI Air Mouse
 
 Camera-based virtual mouse for Windows 10/11. Control the desktop cursor with
 hand gestures using a normal laptop or USB webcam. Everything runs locally: no
 paid APIs, no cloud inference, no subscription.
 
-> Status: **v0.1 single-pinch click milestone**. The index fingertip moves the
-> cursor, one thumb+index pinch performs one left click, and the cursor locks in
-> place while pinched so the click lands where you aimed. Right click,
-> drag-and-drop and scroll remain on the roadmap.
+> Status: **v0.1 pinch click milestone**. The index fingertip moves the cursor.
+> One quick pinch (release, then pause) performs a left click. Two quick pinches
+> perform a right click. The cursor locks in place during pinch sequences so
+> clicks land where you aimed. Drag-and-drop and scroll remain on the roadmap.
 
 ## Features (v0.1)
 
 | Input | Action | Status |
 | --- | --- | --- |
 | Index fingertip (landmark 8) | Move the cursor | Implemented |
-| Thumb tip (4) + index tip (8) pinch | One left click per pinch | Implemented |
-| Pinch (while held) | Cursor locks at the pre-pinch position | Implemented |
+| Thumb tip (4) + index tip (8) single pinch | One left click (after double-pinch window) | Implemented |
+| Two quick pinches | One right click | Implemented |
+| Pinch (while held / waiting) | Cursor locks at the pre-pinch position | Implemented |
 | `P` key | Pause / resume all mouse actions | Implemented |
 | `R` key | Reset smoothing (recentre immediately) | Implemented |
 | `Q` / `Esc` | Quit | Implemented |
-| Two quick pinches | Right click | Planned |
 | Pinch and hold | Drag and drop | Planned |
 | Two-finger movement | Scroll | Planned |
 
@@ -63,17 +63,20 @@ python main.py --check      # headless self-test
 
 - Extend your index finger; the fingertip follows the cursor. Other fingers can
   stay relaxed. Movement stops automatically when the hand leaves the frame.
-- **Left click:** bring the thumb tip and index tip together. The preview shows
-  `PINCH DETECTED` and briefly `LEFT CLICK`. Release the pinch before clicking
-  again. Holding a pinch never repeats the click.
-- While the pinch is held, the cursor locks at the position it had just before
-  the pinch and the HUD shows `PINCH LOCKED`. Small fingertip shifts caused by
-  the pinch gesture therefore cannot drag the cursor away from the click target.
-- When the pinch is released, tracking resumes from the locked position with a
-  short ease-in, so the cursor glides back to the fingertip instead of jumping.
+- **Left click (single pinch):** pinch thumb tip + index tip together, then
+  release. The app waits briefly (`double_pinch_window_ms`, default 400 ms) for a
+  possible second pinch. If no second pinch starts, it performs one left click.
+- **Right click (double pinch):** pinch, release, then pinch again before the
+  waiting window expires (release the second pinch to complete it). The pending
+  left click is cancelled and exactly one right click is emitted.
+- While pinched or waiting for a possible second pinch, the cursor locks at the
+  pre-pinch position and the HUD shows `PINCH LOCKED` / `WAITING FOR SECOND PINCH`.
+  Small fingertip shifts caused by pinching cannot drag the cursor away.
+- When the sequence completes/cancels, tracking resumes from the locked position
+  with a short ease-in (no jump).
 - Press `P` in the preview window to pause/resume **all mouse actions** and `R`
-  to reset smoothing. While paused the gesture state is cleared, so after
-  resuming, show an open hand before pinching again.
+  to reset smoothing. While paused the gesture state is cleared (pending clicks
+  are cancelled safely). After resuming, show an open hand before pinching again.
 - Press `Q` or `Esc` in the preview window to quit. With `--no-preview`, stop
   with `Ctrl+C`.
 - Clicks require one observed open-hand frame first. This prevents accidental
@@ -93,10 +96,16 @@ Pinch thresholds and click timing live in `src/air_mouse/config.py`:
   thumb-tip/index-tip distance.
 - `pinch_release_ratio` (default `0.45`): pinch releases above this value
   (hysteresis prevents flicker).
-- `click_debounce_ms` (default `350`): minimum cooldown between clicks.
+- `double_pinch_window_ms` (default `400`): max time after first pinch release
+  to start a second pinch (right click). Single left click fires when this
+  window expires.
+- `click_debounce_ms` (default `350`): minimum cooldown between emitted click
+  actions.
+- `min_pinch_duration_ms` (default `0`): optional minimum pinch hold time;
+  `0` keeps the default responsive behavior.
 - `clicks_enabled` (default `True`): set to `False` to disable clicking entirely.
-- `pinch_lock_cursor` (default `True`): freeze cursor movement while a pinch is
-  held. Set to `False` to let the index fingertip keep moving during the pinch.
+- `pinch_lock_cursor` (default `True`): freeze cursor movement while a pinch
+  sequence is active.
 
 ### Using a phone as the camera (future-ready)
 
@@ -151,7 +160,7 @@ src/air_mouse/
   hand_tracker.py           MediaPipe Tasks HandLandmarker wrapper (VIDEO mode)
   landmarks.py              landmark indices, geometry helpers
   cursor.py                 map + smooth + move pipeline for air-cursor mode
-  gestures.py               pinch state machine (hysteresis, arming, cooldown)
+  gestures.py               pinch state machine (single/double click, arming, cooldown)
   mouse_controller.py       safe PyAutoGUI wrapper (fail-safe, min movement)
   smoothing.py              One Euro filter (adaptive jitter removal)
   mapping.py                camera -> screen mapping with margin + sensitivity
@@ -178,25 +187,21 @@ logs/                       air_mouse.log (not committed)
 - **Scale-invariant gestures.** Pinch and finger-extension tests normalise
   distances by the hand size (wrist to middle MCP), so thresholds work at any
   resolution and distance from the camera.
-- **Pinch state machine.** A click fires only on the open-to-pinched edge. The
-  separate close/release thresholds add hysteresis, `click_debounce_ms` limits
-  the rate, and an arming rule requires an open hand before each click. Holding
-  a pinch therefore produces exactly one click.
-- **Pinch cursor lock.** The click is detected before the cursor update and the
-  cursor freezes at its pre-pinch screen position for the whole pinch. This
-  removes the landmark-8 shift that otherwise pulls the cursor away during a
-  pinch. Releasing eases tracking back in over a few frames, avoiding the jump
-  that One Euro's speed adaptation would otherwise produce.
+- **Pinch state machine.** Pinch edges use hysteresis. A single pinch becomes a
+  left click only after `double_pinch_window_ms` expires (so a second pinch can
+  cancel it). Two quick pinches with a release between them emit one right
+  click. `click_debounce_ms` rate-limits emitted actions, and an arming rule
+  requires an open hand before each sequence.
+- **Pinch cursor lock.** The gesture is evaluated before cursor movement and the
+  cursor freezes at its pre-pinch screen position through the active pinch
+  sequence (including the waiting window). This removes landmark-8 pinch shift.
+  Releasing eases tracking back in over a few frames to avoid a jump.
 - **Safe pause and reacquisition.** Pausing feeds "no hand" into the gesture
-  engine, clearing pinch/arming state and suppressing clicks; hand loss does the
-  same automatically. Both also clear the cursor lock and smoothing state so a
-  stale lock can never reappear later.
+  engine, cancelling incomplete/pending sequences and suppressing clicks; hand
+  loss does the same automatically. Both also clear the cursor lock and smoothing
+  state so a stale lock can never reappear later.
 - **Edge reachability.** A configurable margin maps the central part of the
   frame to the full screen, letting the cursor reach every edge.
-- **Cursor pipeline isolated from gestures.** `CursorMover` composes mapping,
-  smoothing and the mouse protocol, so movement is tested independently. An
-  integration test confirms the click lands at the locked pre-pinch position and
-  that the cursor stays frozen for the rest of the pinch.
 - **Edge safety.** Mapping clamps to screen pixels, the cursor controller clamps
   again with a one-pixel inset, and PyAutoGUI's corner fail-safe stays enabled.
 - **Extensible camera.** `FrameSource` is a protocol; `OpenCVCameraSource`
@@ -209,57 +214,32 @@ logs/                       air_mouse.log (not committed)
 python -m unittest discover -s tests -t . -v
 ```
 
-The suite covers smoothing (including filter seeding), coordinate mapping
-(including sensitivity and bounds), landmark geometry, the cursor pipeline
-(missing hand, pause/resume, smoothing reset, pinch freeze, no-jump resume,
-stale-lock clearing), mouse clamping, single-pinch detection/release, one click
-per pinch, hold suppression, cooldown, startup arming, hand-loss reset and an
-integrated click-plus-pinch-lock test. `scripts\hand_tracking_test.py` validates
-live tracking without touching the mouse, and `python main.py --check` validates
-the model + camera pipeline.
+The suite covers smoothing (including filter seeding), coordinate mapping,
+landmark geometry, cursor pipeline (missing hand, pause/resume, smoothing reset,
+pinch freeze, no-jump resume, deadzone, stale-lock clearing), mouse clamping,
+single-pinch delayed left click, double-pinch right click, double-pinch
+cancellation of pending left, outside-window two-left-click behavior, hold
+suppression, missing-release rejection, third-pinch new sequence, cooldown,
+startup arming, hand-loss/pause cancellation, and integrated cursor-lock click
+position tests. `scripts\hand_tracking_test.py` validates live tracking without
+touching the mouse, and `python main.py --check` validates the model + camera
+pipeline.
 
 ## Verified build
 
-Checked on Windows 11 (10.0.26300), Python 3.12.3, MediaPipe 1.3.0 on 2026-12-10:
+Checked on Windows 11, Python 3.12.3, MediaPipe 1.3.0 on 2026-12-15:
 
-- 63/63 unit tests pass; `compileall` is clean; `python main.py --check` opens
+- 75/75 unit tests pass; `compileall` is clean; `python main.py --check` opens
   the camera and model without errors.
-- Phase 4 pinch-click integration with real MediaPipe landmarks from the Phase 2
-  pointing-hand photo (synthetic pinch transition, fake mouse, no OS clicks):
-  - Open-hand ratio `1.021`; pinched ratio `0.000`; thresholds `0.28`/`0.45`.
-  - Startup with an already-pinched hand: **0 clicks**.
-  - First open -> pinched transition: **1 click**; holding for 20 more frames:
-    still **1 click**.
-  - Release, wait 500 ms, pinch again: **2 clicks**; hand loss then reacquiring a
-    pinch added **0 clicks**; an open frame followed by a pinch: **3 clicks**.
-  - Cursor moved on every frame (`37` moves) and stayed inside 1920x1080. These
-    runs predate the pinch lock, which now intentionally freezes the cursor while
-    a pinch is held.
-- Pinch-lock validation (current code, real MediaPipe landmarks with a synthetic
-  pinch/shift, fake mouse, no OS input):
-  - Open ratio `1.021`, pinched ratio `0.124` (thresholds `0.28`/`0.45`).
-  - Click position, lock position and frozen cursor all matched (`1584, 0`).
-  - Holding the pinch for 10 more frames kept clicks at **1** and added **0**
-    cursor moves, even though landmark 8 had shifted.
-  - Releasing toward a moved fingertip moved only **65 px** on the first frame
-    (about 19% of the 335 px gap), then eased to the target `1919, 0`.
-  - Hand loss cleared the lock. All 46 moves stayed inside 1920x1080.
-  - Pause also clears the lock, so a stale lock cannot return (unit test).
-- Phase 3 cursor validation with a fake mouse (real camera / model):
-  - Headless webcam: 180 frames in 10.72 s (16.8 FPS); no hand in view, so the
-    pipeline stayed in `NO HAND` and sent zero moves/clicks (safe stop).
-  - Pointing-hand photo: 120/120 frames detected, 120 cursor moves, 43 FPS.
-- Phase 2 tracking validation (`scripts\hand_tracking_test.py`):
-  - Live webcam: 129 frames in 5.02 s (25.7 FPS) at 640x480, no false detections.
-  - Pointing-hand photo: 21 landmarks, score 0.993.
-  - Two-hand photo: 42 landmarks (2 x 21), scores 0.936 and 0.962.
-- `python main.py --check` loads the model, opens the webcam at 640x480 and runs
-  inference without errors.
-- **Real-webcam limitation:** no hand was visible to the headless webcam during
-  this validation, so an actual physical pinch (and the new pinch-lock feel) was
-  not live-verified here. Automated runs never injected clicks or moved the real
-  cursor. Run `python main.py` and pinch interactively to confirm click feel and
-  tune the thresholds for your camera and lighting.
+- Phase 5 gesture logic (deterministic fake-clock tests, no OS clicks):
+  - Single pinch + release + window timeout => exactly **1 left click**.
+  - Double pinch within window => exactly **1 right click**, **0 left clicks**.
+  - Pending left click is cancelled when the second pinch starts.
+  - Two pinches outside window => **2 left clicks**.
+  - Hold/no-release/hand-loss/pause/startup-pinched/reacquisition do not emit
+    accidental clicks.
+  - Cursor-lock integration confirms left/right clicks occur at locked cursor
+    position and cursor stays frozen through the pinch sequence.
 
 ## Troubleshooting
 
@@ -267,29 +247,29 @@ Checked on Windows 11 (10.0.26300), Python 3.12.3, MediaPipe 1.3.0 on 2026-12-10
   index with `--camera 1`. Check Windows camera privacy settings.
 - **Model not found:** run `python scripts/download_models.py`.
 - **Cursor jitter:** lower `smoothing_min_cutoff` or raise
-  `active_area_margin` in `src/air_mouse/config.py`.
-- **Cursor too slow / too twitchy:** adjust `cursor_sensitivity` (0.5-3.0).
+  `active_area_margin`/`cursor_deadzone_px` in `src/air_mouse/config.py`.
+- **Cursor too slow / too twitchy:** adjust `cursor_sensitivity` (0.5-3.0) and
+  smoothing values.
 - **No movement with a visible hand:** confirm the preview highlights the index
   fingertip; press `P` if the HUD says `PAUSED`.
-- **Clicks do not fire:** check the HUD shows `Pinch: OPEN` before you pinch and
-  `PINCH DETECTED` while pinched. Clicks require an open frame first, the
-  `350 ms` cooldown must have elapsed, `clicks_enabled` must be `True`, and the
-  app must not be paused. Raise `pinch_close_ratio` slightly if your pinch cannot
-  reach the threshold.
-- **Cursor stops while pinching:** expected with `pinch_lock_cursor=True`; the
-  HUD shows `PINCH LOCKED`. Set `pinch_lock_cursor=False` to keep moving during
-  a pinch.
-- **Accidental clicks:** lower `pinch_close_ratio`, raise `click_debounce_ms`, or
-  pause with `P` when clicking is not wanted.
-- **Logs:** see `logs/air_mouse.log`; use `--log-level DEBUG` for details.
+- **Left click feels delayed:** this is intentional; reduce
+  `double_pinch_window_ms` (tradeoff: smaller right-click window).
+- **Right click not detected:** make two clear pinch-release cycles within
+  `double_pinch_window_ms` (default 400 ms). Watch HUD for
+  `WAITING FOR SECOND PINCH`.
+- **Clicks do not fire:** check `Pinch: OPEN` before pinching, `clicks_enabled`
+  is `True`, app not paused, and cooldown/window settings.
+- **Cursor stops while pinching/waiting:** expected with `pinch_lock_cursor=True`;
+  HUD shows `PINCH LOCKED`.
+- **Accidental clicks:** lower `pinch_close_ratio`, raise debounce/window timing,
+  or pause with `P`.
 
 ## Roadmap
 
-1. Right click (two quick pinches) with double-pinch detection.
-2. Drag and drop (pinch-and-hold with cursor follow).
-3. Two-finger scrolling.
-4. PySide6 desktop UI (live preview, gesture toggles, sensitivity sliders).
-5. Phone camera presets and auto-discovery.
+1. Drag and drop (pinch-and-hold with cursor follow).
+2. Two-finger scrolling.
+3. PySide6 desktop UI (live preview, gesture toggles, sensitivity sliders).
+4. Phone camera presets and auto-discovery.
 
 ## Privacy
 
