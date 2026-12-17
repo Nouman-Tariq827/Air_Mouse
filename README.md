@@ -275,3 +275,7 @@ Checked on Windows 11, Python 3.12.3, MediaPipe 1.3.0 on 2026-12-15:
 
 Video is processed locally and never uploaded. The only network access is the
 one-time model download in `scripts/download_models.py`.
+
+## Maintenance
+
+- 2026-12-17: Minor documentation refresh.
