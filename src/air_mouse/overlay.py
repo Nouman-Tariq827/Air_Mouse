@@ -107,7 +107,7 @@ def draw_hud(
         lines.append("Action: RIGHT CLICK")
     else:
         lines.append(f"Click: {'enabled' if clicks_enabled else 'disabled'}")
-    lines.append("Keys: Q/Esc quit  P pause  R reset")
+    lines.append("Keys: Q/Esc quit  P pause  C clicks  R reset")
 
     line_height = 24
     box_height = line_height * len(lines) + 10

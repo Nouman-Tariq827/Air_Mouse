@@ -135,6 +135,17 @@ class GestureEngine:
         self._pending_left_deadline = None
         self._saved_pending_left_deadline = None
 
+    @property
+    def clicks_enabled(self) -> bool:
+        return self._clicks_enabled
+
+    @clicks_enabled.setter
+    def clicks_enabled(self, enabled: bool) -> None:
+        was_enabled = self._clicks_enabled
+        self._clicks_enabled = bool(enabled)
+        if self._clicks_enabled and not was_enabled:
+            self._last_click_time = -math.inf
+
     def _cancel_sequence(self) -> None:
         self._phase = GesturePhase.IDLE
         self._pinched = False

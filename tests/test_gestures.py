@@ -378,6 +378,23 @@ class GestureEngineTests(unittest.TestCase):
         self.assertIsNot(state.gesture, Gesture.LEFT_CLICK)
         self.assertEqual(self.mouse.actions, [])
 
+    def test_clicks_can_be_toggled_at_runtime(self) -> None:
+        self.engine.clicks_enabled = False
+        self.assertFalse(self.engine.clicks_enabled)
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.update(pointing_hand())
+        self.clock.advance(0.5)
+        self.update(pointing_hand())
+        self.assertEqual(self.mouse.actions, [])
+
+        self.engine.clicks_enabled = True
+        self.assertTrue(self.engine.clicks_enabled)
+        self.update(pointing_hand())
+        self.update(pinch_hand())
+        self.release_and_wait()
+        self.assertEqual(self.mouse.actions, ["left"])
+
     def test_open_palm_not_move_while_waiting(self) -> None:
         self.update(pointing_hand())
         self.update(pinch_hand())

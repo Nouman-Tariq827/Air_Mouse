@@ -18,6 +18,7 @@ paid APIs, no cloud inference, no subscription.
 | Two quick pinches | One right click | Implemented |
 | Pinch (while held / waiting) | Cursor locks at the pre-pinch position | Implemented |
 | `P` key | Pause / resume all mouse actions | Implemented |
+| `C` key | Toggle clicks without pausing cursor movement | Implemented |
 | `R` key | Reset smoothing (recentre immediately) | Implemented |
 | `Q` / `Esc` | Quit | Implemented |
 | Pinch and hold | Drag and drop | Planned |
@@ -77,6 +78,9 @@ python main.py --check      # headless self-test
 - Press `P` in the preview window to pause/resume **all mouse actions** and `R`
   to reset smoothing. While paused the gesture state is cleared (pending clicks
   are cancelled safely). After resuming, show an open hand before pinching again.
+- Press `C` to toggle clicks on/off while cursor movement stays active. The HUD
+  shows `Click: enabled` or `Click: disabled`; a disabled click sequence never
+  emits a mouse click.
 - Press `Q` or `Esc` in the preview window to quit. With `--no-preview`, stop
   with `Ctrl+C`.
 - Clicks require one observed open-hand frame first. This prevents accidental
@@ -261,8 +265,8 @@ Checked on Windows 11, Python 3.12.3, MediaPipe 1.3.0 on 2026-12-15:
   is `True`, app not paused, and cooldown/window settings.
 - **Cursor stops while pinching/waiting:** expected with `pinch_lock_cursor=True`;
   HUD shows `PINCH LOCKED`.
-- **Accidental clicks:** lower `pinch_close_ratio`, raise debounce/window timing,
-  or pause with `P`.
+- **Accidental clicks:** press `C` to disable clicks, lower `pinch_close_ratio`,
+  raise debounce/window timing, or pause with `P`.
 
 ## Roadmap
 

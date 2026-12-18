@@ -164,10 +164,11 @@ class AirMouseApp:
 
             logger.info(
                 "Running. Controls: index fingertip=move, thumb+index pinch=left click, "
-                "P=pause all mouse actions, R=reset smoothing, Q/Esc=quit."
+                "P=pause, C=toggle clicks, R=reset smoothing, Q/Esc=quit."
             )
 
             paused = False
+            clicks_enabled = settings.clicks_enabled
             cursor_xy: tuple[int, int] | None = None
             status = "ACTIVE"
 
@@ -230,7 +231,7 @@ class AirMouseApp:
                         pinched=gesture_state.pinched,
                         pinch_ratio=gesture_state.pinch_ratio,
                         clicked=clicked,
-                        clicks_enabled=settings.clicks_enabled,
+                        clicks_enabled=clicks_enabled,
                     )
                     cv2.imshow(PREVIEW_WINDOW, frame)
                     key = cv2.waitKey(1) & 0xFF
@@ -244,6 +245,10 @@ class AirMouseApp:
                             logger.info("All mouse actions paused")
                         else:
                             logger.info("Mouse actions resumed")
+                    if key == ord("c"):
+                        clicks_enabled = not clicks_enabled
+                        gestures.clicks_enabled = clicks_enabled
+                        logger.info("Clicks %s", "enabled" if clicks_enabled else "disabled")
                     if key == ord("r"):
                         cursor.reset_smoothing()
                         logger.info("Smoothing reset")
